@@ -136,6 +136,15 @@ footer{margin-top:28px;font-size:12.5px;color:var(--ink-3)}
 .excl{font-size:12.5px;color:var(--ink-2);background:var(--card);border:1px solid var(--line);
   border-radius:8px;padding:8px 12px;margin:8px 0 4px}
 .excl b{color:var(--ink)}
+/* ==== Tab idea ETSY today (spec 007) ==== */
+.ecard.h-purple{border:3px solid #7c3aed}
+.ecard.h-red{border:3px solid #dc2626}
+.ecard.h-yellow{border:3px solid #eab308}
+.ebtns{display:flex;gap:6px;margin-top:6px}
+.ebtns button{flex:1 1 0;min-width:0;padding:10px 4px;font-size:13px;font-weight:600;color:var(--ink-2)}
+.ebtns .ebad.on{background:var(--hot);border-color:var(--hot);color:#fff}
+.ebtns .eok.on{background:var(--live);border-color:var(--live);color:#fff}
+.ebtns button:disabled{opacity:.6}
 @media (max-width:1300px){ .grid{grid-template-columns:repeat(4,minmax(0,1fr))} }
 @media (max-width:900px){  .grid{grid-template-columns:repeat(3,minmax(0,1fr))} }
 @media (max-width:620px){  .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px} }
@@ -164,6 +173,7 @@ footer{margin-top:28px;font-size:12.5px;color:var(--ink-3)}
   <button class="tab on" data-panel="cal">Lịch POD</button>
   <button class="tab" data-panel="merch">Áo Merch</button>
   <button class="tab" data-panel="myshirt">My Shirt</button>
+  <button class="tab" data-panel="etsy">idea ETSY today</button>
 </div>
 
 <section id="panel-cal">
@@ -246,6 +256,23 @@ footer{margin-top:28px;font-size:12.5px;color:var(--ink-3)}
 <div class="grid" id="sgrid"></div>
 
 <footer id="sfoot"></footer>
+
+</section>
+
+<section id="panel-etsy" hidden>
+
+<div class="controls">
+  <span class="seg" id="eflt">
+    <button class="on" data-f="">Tất cả</button>
+    <button data-f="none">Chưa phân loại</button>
+    <button data-f="bad">Vi phạm</button>
+    <button data-f="ok">Không vi phạm</button>
+  </span>
+  <button id="ereload">⟳ Tải lại</button>
+</div>
+<p class="count" id="ehead"></p>
+<p class="err" id="enote" hidden></p>
+<div class="grid" id="egrid"></div>
 
 </section>
 
@@ -1298,13 +1325,140 @@ function MerchTab(cfg){
   };
 }
 
+// ==== Tab "idea ETSY today" (spec 007) ====
+// Danh sách do extension ETSY Auto Next đẩy lên từ Viewer (Sheet "idea ETSY Today"). Mỗi thẻ có 2 nút phân loại
+// vi phạm thô; bấm lại nút đang sáng = bỏ phân loại. Giao diện đổi ngay, rồi ghi lên Sheet (op=mark); lỗi thì trả lại.
+// Extension tự kéo phân loại về máy (60 phút/lần hoặc bấm nút) — lần sửa sau cùng thắng.
+function EtsyTab(){
+  var grid = document.getElementById("egrid"), head = document.getElementById("ehead"),
+      note = document.getElementById("enote"), flt = document.getElementById("eflt"),
+      ROWS = [], loaded = false, loading = false, filter = "";
+  var HOT = {purple: "🟣 Trend mạnh", red: "🔴 Có khả năng trend", yellow: "🟡 Đang bán được"};
+
+  function esc(t){ return String(t == null ? "" : t).replace(/[&<>"']/g, function(c){
+    return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]; }); }
+  function setNote(msg){ note.textContent = msg || ""; note.hidden = !msg; }
+  function kind(r){ return r.v === true ? "bad" : r.v === false ? "ok" : "none"; }
+
+  function jsonp(params, cb){
+    var name = "__podetsy_" + Date.now() + "_" + Math.floor(Math.random() * 1e6),
+        script = document.createElement("script"), done = false, qs = [];
+    var timer = setTimeout(function(){ finish({error: "Quá thời gian chờ."}); }, 30000);
+    function finish(data){
+      if (done) return;
+      done = true; clearTimeout(timer);
+      try { delete window[name]; } catch(e){ window[name] = undefined; }
+      if (script.parentNode) script.parentNode.removeChild(script);
+      cb(data || {error: "Không có dữ liệu trả về."});
+    }
+    window[name] = finish;
+    script.onerror = function(){ finish({error: "Không nạp được API."}); };
+    params.type = "etsy";
+    for (var k in params) qs.push(k + "=" + encodeURIComponent(params[k]));
+    script.src = API_URL + (API_URL.indexOf("?") > -1 ? "&" : "?") + qs.join("&") +
+      "&callback=" + name + "&_=" + Date.now();
+    document.head.appendChild(script);
+  }
+
+  function num(v){ return (v === "" || v == null) ? "—" : esc(v); }
+
+  function card(r){
+    var k = kind(r), title = r.t || ("Listing " + r.id), h = HOT[r.h] ? " h-" + r.h : "";
+    return '<div class="card ecard' + h + '">' +
+      '<a class="thumb" href="' + esc(r.u) + '" target="_blank" rel="noopener">' +
+        '<img loading="lazy" src="' + esc(r.i) + '" alt=""></a>' +
+      '<div class="info">' +
+        '<a class="m-title" href="' + esc(r.u) + '" target="_blank" rel="noopener">' + esc(title) + '</a>' +
+        '<div class="m-row">🔥 <b>' + num(r.dv) + '</b> view · 🛒 <b>' + num(r.s) + '</b> sold · 📅 <b>' + num(r.c) + '</b> ngày</div>' +
+        (r.b ? '<div class="m-row">' + esc(r.b) + '</div>' : '') +
+        (HOT[r.h] ? '<div class="m-row">' + HOT[r.h] + ' <span class="age">(dự kiến)</span></div>' : '') +
+        '<div class="ebtns">' +
+          '<button class="ebad' + (k === "bad" ? " on" : "") + '" data-id="' + esc(r.id) + '" data-v="1">🚫 Vi phạm</button>' +
+          '<button class="eok' + (k === "ok" ? " on" : "") + '" data-id="' + esc(r.id) + '" data-v="0">✅ Không vi phạm</button>' +
+        '</div>' +
+      '</div></div>';
+  }
+
+  function render(){
+    var cnt = {"": ROWS.length, none: 0, bad: 0, ok: 0}, show = [];
+    for (var i = 0; i < ROWS.length; i++){
+      var k = kind(ROWS[i]); cnt[k]++;
+      if (!filter || filter === k) show.push(ROWS[i]);
+    }
+    var bs = flt.querySelectorAll("button"), label = {"": "Tất cả", none: "Chưa phân loại", bad: "Vi phạm", ok: "Không vi phạm"};
+    for (var j = 0; j < bs.length; j++){
+      var f = bs[j].getAttribute("data-f");
+      bs[j].textContent = label[f] + " (" + cnt[f] + ")";
+      bs[j].className = (f === filter) ? "on" : "";
+    }
+    if (!ROWS.length){
+      grid.innerHTML = '<p class="msg">Chưa có danh sách — hãy bấm ☁ Đẩy lên web ở Viewer của extension.</p>';
+      return;
+    }
+    grid.innerHTML = show.length ? show.map(card).join("") : '<p class="msg">Không có sản phẩm nào ở mục này.</p>';
+  }
+
+  function find(id){
+    for (var i = 0; i < ROWS.length; i++) if (ROWS[i].id === id) return ROWS[i];
+    return null;
+  }
+
+  function mark(id, v){
+    var r = find(id);
+    if (!r) return;
+    var old = r.v;
+    r.v = v; render();   // đổi ngay, không chờ server
+    jsonp({op: "mark", id: id, v: v === true ? "1" : v === false ? "0" : ""}, function(d){
+      if (d && d.ok && d.row){ r.v = d.row.v; r.at = d.row.at; setNote(""); }
+      else { r.v = old; setNote("Chưa lưu được, thử lại. (" + ((d && d.error) || "lỗi không rõ") + ")"); }
+      render();
+    });
+  }
+
+  function load(force){
+    if (loading || (loaded && !force)) return;
+    loading = true;
+    head.textContent = "Đang tải…";
+    jsonp({op: "get"}, function(d){
+      loading = false;
+      if (d.error){ head.textContent = ""; setNote("Không tải được danh sách: " + d.error); return; }
+      loaded = true; setNote("");
+      ROWS = d.rows || [];
+      if (d.pushedAt){
+        var t = new Date(d.pushedAt), p2 = function(n){ return (n < 10 ? "0" : "") + n; };
+        head.textContent = "Cập nhật lúc " + p2(t.getHours()) + ":" + p2(t.getMinutes()) + " " +
+          p2(t.getDate()) + "/" + p2(t.getMonth() + 1) + " · " + ROWS.length + " sản phẩm";
+      } else head.textContent = "";
+      render();
+    });
+  }
+
+  grid.addEventListener("click", function(e){
+    var b = e.target.closest ? e.target.closest(".ebtns button") : null;
+    if (!b) return;
+    var id = b.getAttribute("data-id"), want = b.getAttribute("data-v") === "1", r = find(id);
+    if (!r) return;
+    mark(id, r.v === want ? null : want);   // bấm lại nút đang sáng = bỏ phân loại
+  });
+  flt.addEventListener("click", function(e){
+    var b = e.target.closest ? e.target.closest("button") : null;
+    if (!b) return;
+    filter = b.getAttribute("data-f") || "";
+    render();
+  });
+  document.getElementById("ereload").addEventListener("click", function(){ load(true); });
+
+  return { load: load, setTab: function(){} };
+}
+
 (function(){
   var tabsApi = {
     merch: MerchTab({id: "m", key: "podmerch", type: "merch", scope: "",
                      exclude: MERCH_EXCLUDE_KEYWORDS, top: true, folderVar: "MERCH_FOLDER_ID"}),
     myshirt: MerchTab({id: "s", key: "podmyshirt", type: "myshirt", scope: "myshirt",
                        exclude: MYSHIRT_EXCLUDE_KEYWORDS, top: false, folderVar: "MYSHIRT_FOLDER_ID",
-                       price: true})
+                       price: true}),
+    etsy: EtsyTab()
   };
 
   // Chuyển tab — chỉ tải data áo khi mở tab lần đầu
@@ -1312,7 +1466,8 @@ function MerchTab(cfg){
       tabs = document.querySelectorAll(".tab"),
       panels = { cal: document.getElementById("panel-cal"),
                  merch: document.getElementById("panel-merch"),
-                 myshirt: document.getElementById("panel-myshirt") };
+                 myshirt: document.getElementById("panel-myshirt"),
+                 etsy: document.getElementById("panel-etsy") };
 
   for (var i = 0; i < tabs.length; i++){
     tabs[i].addEventListener("click", function(){
