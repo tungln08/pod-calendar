@@ -146,6 +146,28 @@ footer{margin-top:28px;font-size:12.5px;color:var(--ink-3)}
 .ebtns .eok.on{background:var(--live);border-color:var(--live);color:#fff}
 .ebtns button:disabled{opacity:.6}
 #egrid .msg{grid-column:1/-1}
+/* Chế độ Listing — bảng giống Viewer (spec 007 FR-008) */
+#egrid[hidden],#elist[hidden]{display:none}
+.etblwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.etbl{width:100%;border-collapse:collapse;font-size:13px;min-width:980px}
+.etbl th{position:sticky;top:0;background:#f4f2ee;color:var(--ink-2);font-weight:600;text-align:left;
+  padding:8px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+.etbl td{padding:6px;border-bottom:1px solid var(--line);vertical-align:middle}
+.etbl .num{text-align:right;white-space:nowrap}
+.etbl th.num{text-align:right}
+.etbl .e-stt{text-align:center;font-weight:700;width:40px}
+.etbl .e-stt.h-purple{background:#7c3aed;color:#fff}
+.etbl .e-stt.h-red{background:#dc2626;color:#fff}
+.etbl .e-stt.h-yellow{background:#eab308;color:#111}
+.etbl .e-img img{width:72px;height:72px;object-fit:cover;border-radius:6px;display:block}
+.etbl .e-title{min-width:200px;max-width:300px}
+.etbl .e-title a{color:var(--ink);font-weight:600;text-decoration:none;word-break:break-word}
+.etbl .e-title a:hover{text-decoration:underline}
+.etbl .e-cat{font-size:11px;color:var(--ink-3);margin-top:3px}
+.etbl .ebtns{margin-top:0;flex-direction:column;gap:4px;min-width:128px}
+.etbl .ebtns button{padding:7px 6px}
+.etbl .e-badge{min-width:90px;font-size:12px}
+.etblwrap .msg{padding:16px}
 @media (max-width:1300px){ .grid{grid-template-columns:repeat(4,minmax(0,1fr))} }
 @media (max-width:900px){  .grid{grid-template-columns:repeat(3,minmax(0,1fr))} }
 @media (max-width:620px){  .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px} }
@@ -270,10 +292,15 @@ footer{margin-top:28px;font-size:12.5px;color:var(--ink-3)}
     <button data-f="ok">Không vi phạm</button>
   </span>
   <button id="ereload">⟳ Tải lại</button>
+  <span class="seg" id="eview">
+    <button class="on" data-view="thumb">▦ Thumbnail</button>
+    <button data-view="list">☰ Listing</button>
+  </span>
 </div>
 <p class="count" id="ehead"></p>
 <p class="err" id="enote" hidden></p>
 <div class="grid" id="egrid"></div>
+<div class="etblwrap" id="elist" hidden></div>
 
 </section>
 
@@ -1333,7 +1360,8 @@ function MerchTab(cfg){
 function EtsyTab(){
   var grid = document.getElementById("egrid"), head = document.getElementById("ehead"),
       note = document.getElementById("enote"), flt = document.getElementById("eflt"),
-      ROWS = [], loaded = false, loading = false, filter = "";
+      list = document.getElementById("elist"), viewSeg = document.getElementById("eview"),
+      ROWS = [], loaded = false, loading = false, filter = "", view = "thumb";   // view: thumb | list (FR-008), không nhớ
   var HOT = {purple: "🟣 Trend mạnh", red: "🔴 Có khả năng trend", yellow: "🟡 Đang bán được"};
 
   function esc(t){ return String(t == null ? "" : t).replace(/[&<>"']/g, function(c){
@@ -1380,6 +1408,30 @@ function EtsyTab(){
       '</div></div>';
   }
 
+  // Một dòng của chế độ Listing — cột theo đúng thứ tự Viewer (FR-008)
+  function row(r, idx){
+    var k = kind(r), title = r.t || ("Listing " + r.id), h = HOT[r.h] ? " h-" + r.h : "";
+    return '<tr>' +
+      '<td class="e-stt' + h + '"' + (HOT[r.h] ? ' title="' + esc(r.hn || HOT[r.h]) + ' (dự kiến)"' : '') + '>' + (idx + 1) + '</td>' +
+      '<td class="e-img"><a href="' + esc(r.u) + '" target="_blank" rel="noopener"><img loading="lazy" src="' + esc(r.i) + '" alt=""></a></td>' +
+      '<td class="e-title"><a href="' + esc(r.u) + '" target="_blank" rel="noopener">' + esc(title) + '</a>' +
+        (r.cat ? '<div class="e-cat">' + esc(r.cat) + '</div>' : '') + '</td>' +
+      '<td class="num">' + num(r.dv) + '</td>' +
+      '<td class="num">' + num(r.tv) + '</td>' +
+      '<td class="num">' + num(r.s) + '</td>' +
+      '<td class="num">' + num(r.ts) + '</td>' +
+      '<td class="num">' + num(r.c) + '</td>' +
+      '<td class="num">' + (r.lu ? esc(r.lu) : "—") + '</td>' +
+      '<td class="e-badge">' + (r.b ? esc(r.b) : '') + '</td>' +
+      '<td><div class="ebtns">' +
+        '<button class="ebad' + (k === "bad" ? " on" : "") + '" data-id="' + esc(r.id) + '" data-v="1">🚫 Vi phạm</button>' +
+        '<button class="eok' + (k === "ok" ? " on" : "") + '" data-id="' + esc(r.id) + '" data-v="0">✅ Không vi phạm</button>' +
+      '</div></td></tr>';
+  }
+  var THEAD = '<thead><tr><th>STT</th><th>Ảnh</th><th>Listing</th><th class="num">🔥 Daily View</th>' +
+    '<th class="num">👁 Total View</th><th class="num">🛒 Today Sold</th><th class="num">🛒 Total Sold</th>' +
+    '<th class="num">📅 Ngày Tạo</th><th class="num">🔄 Last Updated</th><th>Badge</th><th>Phân loại</th></tr></thead>';
+
   function render(){
     var cnt = {"": ROWS.length, none: 0, bad: 0, ok: 0}, show = [];
     for (var i = 0; i < ROWS.length; i++){
@@ -1392,11 +1444,24 @@ function EtsyTab(){
       bs[j].textContent = label[f] + " (" + cnt[f] + ")";
       bs[j].className = (f === filter) ? "on" : "";
     }
+    var vb = viewSeg.querySelectorAll("button");
+    for (var v = 0; v < vb.length; v++) vb[v].className = (vb[v].getAttribute("data-view") === view) ? "on" : "";
+    var isList = view === "list" && ROWS.length > 0;
+    grid.hidden = isList; list.hidden = !isList;
     if (!ROWS.length){
       grid.innerHTML = '<p class="msg">Chưa có danh sách — hãy bấm ☁ Đẩy lên web ở Viewer của extension.</p>';
+      list.innerHTML = "";
       return;
     }
-    grid.innerHTML = show.length ? show.map(card).join("") : '<p class="msg">Không có sản phẩm nào ở mục này.</p>';
+    if (isList){
+      grid.innerHTML = "";
+      list.innerHTML = show.length
+        ? '<table class="etbl">' + THEAD + '<tbody>' + show.map(row).join("") + '</tbody></table>'
+        : '<p class="msg">Không có sản phẩm nào ở mục này.</p>';
+    } else {
+      list.innerHTML = "";
+      grid.innerHTML = show.length ? show.map(card).join("") : '<p class="msg">Không có sản phẩm nào ở mục này.</p>';
+    }
   }
 
   function find(id){
@@ -1434,12 +1499,20 @@ function EtsyTab(){
     });
   }
 
-  grid.addEventListener("click", function(e){
+  function onMarkClick(e){
     var b = e.target.closest ? e.target.closest(".ebtns button") : null;
     if (!b) return;
     var id = b.getAttribute("data-id"), want = b.getAttribute("data-v") === "1", r = find(id);
     if (!r) return;
     mark(id, r.v === want ? null : want);   // bấm lại nút đang sáng = bỏ phân loại
+  }
+  grid.addEventListener("click", onMarkClick);
+  list.addEventListener("click", onMarkClick);
+  viewSeg.addEventListener("click", function(e){
+    var b = e.target.closest ? e.target.closest("button") : null;
+    if (!b) return;
+    view = b.getAttribute("data-view") === "list" ? "list" : "thumb";
+    render();   // bộ lọc giữ nguyên
   });
   flt.addEventListener("click", function(e){
     var b = e.target.closest ? e.target.closest("button") : null;
