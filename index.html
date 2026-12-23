@@ -307,6 +307,8 @@ footer{margin-top:28px;font-size:12.5px;color:var(--ink-3)}
   <span class="count" id="einfo"></span>
   <input id="esetcode" placeholder="Mã xem cho seller này" autocomplete="off" aria-label="Gán mã cho seller">
   <button type="button" id="esavecode">Lưu mã</button>
+  <input id="esetname" placeholder="Tên hiển thị (VD: Tường)" maxlength="50" autocomplete="off" aria-label="Tên hiển thị của seller">
+  <button type="button" id="esavename">Lưu tên</button>
 </div>
 <div class="controls">
   <span class="seg" id="eflt">
@@ -1391,7 +1393,8 @@ function EtsyTab(){
       loginForm = document.getElementById("elogin"), codeInp = document.getElementById("ecode"),
       body = document.getElementById("ebody"), whoEl = document.getElementById("ewho"),
       tabsEl = document.getElementById("etabs"), adminBar = document.getElementById("eadmin"),
-      infoEl = document.getElementById("einfo"), setInp = document.getElementById("esetcode");
+      infoEl = document.getElementById("einfo"), setInp = document.getElementById("esetcode"),
+      nameInp = document.getElementById("esetname");
   try { code = localStorage.getItem(CODE_KEY) || ""; } catch(e){}
   var HOT = {purple: "🟣 Trend mạnh", red: "🔴 Có khả năng trend", yellow: "🟡 Đang bán được"};
 
@@ -1546,12 +1549,13 @@ function EtsyTab(){
     if (role !== "admin") return;
     tabsEl.innerHTML = sellers.map(function(s){
       return '<button type="button" data-id="' + esc(s.etsyId) + '"' + (s.etsyId === cur ? ' class="on"' : '') +
-        '>Etsy #' + esc(s.etsyId) + (s.code ? '' : ' · chưa có mã') + '</button>';
+        '>Etsy #' + esc(s.etsyId) + (s.name ? ' · ' + esc(s.name) : '') + (s.code ? '' : ' · chưa có mã') + '</button>';
     }).join("");
     var s = sellerOf(cur);
     if (s){
       infoEl.textContent = "Etsy ID: " + s.etsyId + " · đẩy lần cuối " + when(s.pushedAt) + " · " + s.n + " sản phẩm · Mã xem:";
       setInp.value = s.code || "";
+      nameInp.value = s.name || "";
     }
   }
 
@@ -1598,7 +1602,7 @@ function EtsyTab(){
         if (cur) loadRows();
         else { ROWS = []; head.textContent = ""; render(); }
       } else {
-        whoEl.textContent = "Seller Etsy #" + d.etsyId;
+        whoEl.textContent = "Seller Etsy #" + d.etsyId + (d.name ? " · " + d.name : "");   // FR-011: tên đứng cạnh ID
         renderTabs();
         showRows(d);
       }
@@ -1633,6 +1637,23 @@ function EtsyTab(){
       setNote("");
       head.textContent = d.code ? "✅ Đã lưu mã cho Etsy #" + id
                                 : "✅ Đã xoá mã của Etsy #" + id + " (seller này tạm không xem được)";
+    });
+  });
+
+  // FR-011: admin đặt/xoá tên hiển thị — tên đứng cạnh Etsy ID, không thay ID
+  document.getElementById("esavename").addEventListener("click", function(){
+    var btn = this, nm = nameInp.value.trim(), id = cur;
+    btn.disabled = true;
+    jsonp({op: "setname", etsyId: id, name: nm}, function(d){
+      btn.disabled = false;
+      if (d.badCode){ logout("Mã admin không còn đúng — hãy nhập lại."); return; }
+      if (d.error){ setNote("Chưa lưu tên: " + d.error); return; }
+      var s = sellerOf(id);
+      if (s) s.name = d.name;
+      renderTabs();
+      setNote("");
+      head.textContent = d.name ? "✅ Đã lưu tên \"" + d.name + "\" cho Etsy #" + id
+                                : "✅ Đã xoá tên của Etsy #" + id;
     });
   });
 
