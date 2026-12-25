@@ -181,6 +181,10 @@ footer{margin-top:28px;font-size:12.5px;color:var(--ink-3)}
 .etbl.eup td{vertical-align:top;border-right:1px solid var(--line)}
 .eup .u-t{white-space:pre-wrap;overflow-wrap:anywhere;max-width:260px;max-height:150px;overflow:auto}
 .eup .u-l{min-width:180px}
+/* FR-013: dòng đang ẩn trong Sheet, chỉ hiện khi bấm nút */
+.eup tr.u-hid td{opacity:.5}
+.eup .u-tag{display:inline-block;margin-bottom:4px;padding:1px 7px;border-radius:9px;background:#374151;color:#fff;font-size:11px;font-weight:700}
+#euphid[hidden]{display:none}
 .eup img{width:110px;height:110px;object-fit:contain;display:block;background:#fff;border-radius:6px}
 .etbl .e-badge{min-width:90px;font-size:12px}
 .etblwrap .msg{padding:16px}
@@ -328,6 +332,7 @@ footer{margin-top:28px;font-size:12.5px;color:var(--ink-3)}
     <button data-f="up">Danh sách Up</button>
   </span>
   <button id="ereload">⟳ Tải lại</button>
+  <button type="button" id="euphid" hidden></button>
   <span class="seg" id="eview">
     <button class="on" data-view="thumb">▦ Thumbnail</button>
     <button data-view="list">☰ Listing</button>
@@ -1398,7 +1403,9 @@ function EtsyTab(){
   var grid = document.getElementById("egrid"), head = document.getElementById("ehead"),
       note = document.getElementById("enote"), flt = document.getElementById("eflt"),
       list = document.getElementById("elist"), viewSeg = document.getElementById("eview"),
-      upBox = document.getElementById("eup"), UP = null, upFor = null, upReq = 0,   // FR-012: danh sách Up, chỉ tải khi bấm nút
+      upBox = document.getElementById("eup"), UP = null, upFor = null, upReq = 0,
+      upHid = {}, upHidN = 0, showHid = false, hidBtn = document.getElementById("euphid"),   // FR-013: dòng ẩn trong Sheet, mặc định không hiện
+      // FR-012: danh sách Up, chỉ tải khi bấm nút
       ROWS = [], loaded = false, loading = false, filter = "", view = "thumb";   // view: thumb | list (FR-008), không nhớ
   // FR-009: mã xem lưu trong trình duyệt; admin chọn seller qua tab con (cur = Etsy ID đang xem)
   var CODE_KEY = "podEtsyCode", code = "", role = "", sellers = [], cur = "",
@@ -1496,7 +1503,7 @@ function EtsyTab(){
     var vb = viewSeg.querySelectorAll("button");
     for (var v = 0; v < vb.length; v++) vb[v].className = (vb[v].getAttribute("data-view") === view) ? "on" : "";
     var isUp = filter === "up";
-    viewSeg.hidden = isUp; upBox.hidden = !isUp;
+    viewSeg.hidden = isUp; upBox.hidden = !isUp; hidButton();
     if (isUp){ grid.hidden = list.hidden = true; grid.innerHTML = list.innerHTML = ""; return; }
     var isList = view === "list" && ROWS.length > 0;
     grid.hidden = isList; list.hidden = !isList;
@@ -1519,7 +1526,7 @@ function EtsyTab(){
   }
 
   // FR-012: 1 ô của Sheet — ảnh / checkbox / link / chữ, giữ màu nền
-  function upCell(o, tag){
+  function upCell(o, tag, pre){
     var h = "", t = o.t || "", lines = /^https?:\/\/\S+$/i.test(t.trim());
     var img = o.i || (lines && (/\.(jpe?g|png|webp|gif|avif)(\?|$)/i.test(t) || /^https:\/\/lh3\.googleusercontent\.com\//i.test(t)) ? t.trim() : "");
     if (tag === "th") h = esc(t);
@@ -1529,7 +1536,7 @@ function EtsyTab(){
     else if (lines) h = '<div class="u-t"><a href="' + esc(t.trim()) + '" target="_blank" rel="noopener">' + esc(t) + '</a></div>';
     else if (t) h = '<div class="u-t' + (t.length > 40 ? ' u-l' : '') + '">' + esc(t) + '</div>';
     var bg = /^#[0-9a-f]{6}$/i.test(o.g || "") ? ' style="background:' + o.g + '"' : "";
-    return "<" + tag + bg + ">" + h + "</" + tag + ">";
+    return "<" + tag + bg + ">" + (pre || "") + h + "</" + tag + ">";
   }
   function renderUp(){
     if (!UP || !UP.length){
@@ -1537,14 +1544,16 @@ function EtsyTab(){
       return;
     }
     upBox.innerHTML = '<table class="etbl eup"><thead><tr>' + UP[0].map(function(o){ return upCell(o, "th"); }).join("") +
-      '</tr></thead><tbody>' + UP.slice(1).map(function(r){
-        return "<tr>" + r.map(function(o){ return upCell(o, "td"); }).join("") + "</tr>"; }).join("") + '</tbody></table>';
+      '</tr></thead><tbody>' + UP.map(function(r, i){
+        if (!i || (upHid[i] && !showHid)) return "";
+        return (upHid[i] ? '<tr class="u-hid" title="Dòng đang ẩn trong Google Sheet">' : "<tr>") + r.map(function(o, c){
+          return upCell(o, "td", upHid[i] && !c ? '<span class="u-tag">Ẩn</span>' : ""); }).join("") + "</tr>"; }).join("") + '</tbody></table>';
   }
   function loadUp(force){
     if (role === "admin" && !cur){ UP = null; renderUp(); return; }
     if (!force && upFor === cur) { renderUp(); upHead(); return; }
     var req = ++upReq, who = cur;   // đổi seller / thoát giữa chừng → bỏ kết quả cũ
-    upFor = null; UP = null;
+    upFor = null; UP = null; hidButton();
     upBox.innerHTML = '<p class="msg">Đang tải danh sách Up…</p>';
     if (filter === "up") head.textContent = "Đang tải…";
     jsonp({op: "uplist"}, function(d){
@@ -1556,12 +1565,23 @@ function EtsyTab(){
         return;
       }
       UP = d.none ? null : (d.rows || []); upFor = who;
+      upHid = {}; upHidN = 0;
+      (d.hidden || []).forEach(function(i){ upHid[i] = true; upHidN++; });
       renderUp(); upHead();
     });
   }
-  function upHead(){
-    if (filter === "up") head.textContent = UP && UP.length ? "Danh sách Up · " + (UP.length - 1) + " dòng" : "";
+  // FR-013: nút ẩn/hiện dòng ẩn — chỉ có khi đang xem danh sách Up và Sheet có dòng ẩn
+  function hidButton(){
+    hidBtn.hidden = !(filter === "up" && UP && upHidN);
+    hidBtn.textContent = (showHid ? "🙈 Ẩn " : "👁 Hiện ") + upHidN + " dòng ẩn";
   }
+  function upHead(){
+    hidButton();
+    if (filter === "up") head.textContent = UP && UP.length ? "Danh sách Up · " + (UP.length - 1 - upHidN) + " dòng" +
+      (upHidN ? " · " + upHidN + " dòng ẩn" + (showHid ? " (đang hiện)" : "") : "") : "";
+  }
+
+  hidBtn.addEventListener("click", function(){ showHid = !showHid; renderUp(); upHead(); });
 
   function find(id){
     for (var i = 0; i < ROWS.length; i++) if (ROWS[i].id === id) return ROWS[i];
@@ -1591,7 +1611,7 @@ function EtsyTab(){
   // Chưa có mã / mã bị server từ chối → về ô nhập mã (FR-009)
   function logout(msg){
     code = ""; role = ""; sellers = []; cur = ""; ROWS = []; loaded = false;
-    UP = null; upFor = null; upReq++; filter = ""; upBox.innerHTML = "";
+    UP = null; upFor = null; upReq++; showHid = false; filter = ""; upBox.innerHTML = "";
     try { localStorage.removeItem(CODE_KEY); } catch(e){}
     body.hidden = true; loginForm.hidden = false;
     codeInp.value = ""; head.textContent = "";
@@ -1686,7 +1706,7 @@ function EtsyTab(){
     var b = e.target.closest ? e.target.closest("button") : null;
     if (!b || loading) return;
     cur = b.getAttribute("data-id");
-    UP = null; upFor = null; upReq++; upBox.innerHTML = '<p class="msg">Đang tải danh sách Up…</p>';   // không để lại bảng của seller trước
+    UP = null; upFor = null; upReq++; showHid = false; hidButton(); upBox.innerHTML = '<p class="msg">Đang tải danh sách Up…</p>';   // không để lại bảng của seller trước
     renderTabs(); loadRows();
   });
   document.getElementById("esavecode").addEventListener("click", function(){
