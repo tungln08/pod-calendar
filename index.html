@@ -52,6 +52,19 @@ li{display:flex;gap:12px;align-items:flex-start;padding:11px 0;border-bottom:1px
 .t-green{background:#e3f4ec;color:#186b4f}
 .t-none{background:#f1efea;color:#6b7180}
 .msg{color:var(--ink-3);font-size:14px;padding:24px 0}
+/* Biểu tượng loading (spec 008) */
+.spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;
+  vertical-align:-2px;margin-right:6px;animation:podspin .8s linear infinite}
+.loadbox{display:flex;flex-direction:column;align-items:center;gap:10px;padding:36px 12px;grid-column:1/-1;
+  color:var(--ink-2);font-size:14px;list-style:none}
+.loadbox .spin{width:34px;height:34px;border-width:4px;margin:0;color:var(--far)}
+@keyframes podspin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin,.save.wait::after{animation-duration:2.4s}}
+button:disabled{cursor:progress}
+.save.wait::after{content:"";position:absolute;inset:-4px;border:2px solid var(--far);border-right-color:transparent;border-radius:50%;
+  animation:podspin .8s linear infinite}
+.top-row .loadbox{padding:14px;width:100%}
+#esaving{align-self:center;margin:0}
 .err{color:var(--hot);font-size:14px;padding:16px;background:var(--hot-bg);border-radius:8px}
 .err code{font-size:12.5px;word-break:break-all}
 footer{margin-top:28px;font-size:12.5px;color:var(--ink-3)}
@@ -310,6 +323,7 @@ footer{margin-top:28px;font-size:12.5px;color:var(--ink-3)}
   <button type="submit">Xem</button>
 </form>
 <p class="err" id="enote" hidden></p>
+<div id="eload" hidden></div>
 <div id="ebody" hidden>
 <div class="controls ewho">
   <span class="count" id="ewho"></span>
@@ -337,6 +351,7 @@ footer{margin-top:28px;font-size:12.5px;color:var(--ink-3)}
     <button class="on" data-view="thumb">▦ Thumbnail</button>
     <button data-view="list">☰ Listing</button>
   </span>
+  <span class="count" id="esaving" hidden></span>
 </div>
 <p class="count" id="ehead"></p>
 <div class="grid" id="egrid"></div>
@@ -354,9 +369,22 @@ var API_URL = "https://script.google.com/macros/s/AKfycbxpnSbkikGLdH0F2BPSTCMeV0
 
 // Cache trong trình duyệt, tính bằng phút. Đặt 0 nếu muốn luôn gọi mới.
 var CACHE_MINUTES = 30;
+// ==== Biểu tượng loading dùng chung (spec 008) ====
+var SPIN = '<span class="spin" aria-hidden="true"></span>';
+function loadBox(text, tag){ tag = tag || "div"; return "<" + tag + ' class="loadbox" role="status">' + SPIN + "<span>" + text + "</span></" + tag + ">"; }
+// Khoá nút + vòng xoay trong nút tới khi xong; gọi lặp lại không mất chữ gốc của nút
+function btnBusy(btn, on, text){
+  if (!btn) return;
+  if (on){
+    if (btn._html == null) btn._html = btn.innerHTML;
+    btn.disabled = true; btn.innerHTML = SPIN + text;
+  } else if (btn._html != null){
+    btn.innerHTML = btn._html; btn._html = null; btn.disabled = false;
+  }
+}
 
 (function(){
-  var asc = true, DATA = [];
+  var asc = true, DATA = [], loading = false;
   var today = new Date(); today.setHours(0,0,0,0);
 
   var q = document.getElementById("q"),
@@ -396,6 +424,7 @@ var CACHE_MINUTES = 30;
   }
 
   function render(){
+    if (loading) return;   // đang tải: giữ vòng loading, tải xong sẽ vẽ theo bộ lọc hiện tại
     var term = q.value.trim().toLowerCase(), pick = ph.value;
 
     var rows = DATA.map(function(ev){
@@ -463,7 +492,9 @@ var CACHE_MINUTES = 30;
       if (c){ apply(c.data, true); return; }
     }
 
-    list.innerHTML = '<li class="msg">Đang tải…</li>';
+    loading = true;
+    btnBusy(reload, true, "Đang tải…");
+    list.innerHTML = loadBox("Đang tải lịch…", "li");
 
     // JSONP: nạp API như một file script để tránh lỗi CORS
     var name = "__podcal_" + Date.now();
@@ -479,6 +510,7 @@ var CACHE_MINUTES = 30;
 
     function cleanup(){
       clearTimeout(timer);
+      loading = false; btnBusy(reload, false);
       try { delete window[name]; } catch(e){ window[name] = undefined; }
       if (script.parentNode) script.parentNode.removeChild(script);
     }
@@ -706,6 +738,9 @@ function MerchTab(cfg){
     var term = q.value.trim().toLowerCase();
     updateFav();
     if (view === "#"){ renderLists(term); return; }
+    // Giá / list về trước data áo: không vẽ đè lên vòng loading hoặc báo lỗi
+    if (view === "" && dataLoading){ grid.innerHTML = loadBox("Đang tải danh sách áo…"); cnt.textContent = ""; return; }
+    if (view === "" && errMsg && !DATA.length){ grid.innerHTML = '<p class="err">' + esc(errMsg) + '</p>'; cnt.textContent = ""; return; }
 
     var src = (view === "") ? DATA : listItems(LISTS[+view]);
     var hl = (view === "") ? hiddenLists() : [], skip = {}, nHid = 0;
@@ -738,7 +773,7 @@ function MerchTab(cfg){
     }
 
     grid.innerHTML = rows.map(function(it){
-      var on = inAnyList(it.a) ? " on" : "";
+      var on = heartCls(it.a);
       var img = it.i
         ? '<img src="' + esc(it.i) + '" alt="" loading="lazy" referrerpolicy="no-referrer">'
         : '';
@@ -750,7 +785,7 @@ function MerchTab(cfg){
 
       return '<article class="card">' +
         '<div class="thumb">' + img +
-          '<button class="save' + on + '" data-fav="' + esc(it.a) + '" ' +
+          '<button class="' + on + '" data-fav="' + esc(it.a) + '" ' +
           'title="Lưu vào list">&#9829;</button></div>' +
         '<div class="info">' +
           (it.gone
@@ -780,8 +815,10 @@ function MerchTab(cfg){
     if (priceBtn) priceBtn.addEventListener("click", priceUpdate);
   }
 
+  var priceReading = false;   // dòng ghi chú đang là "Đang đọc giá đã lưu…"
   function priceNote(msg){
     if (!priceNoteEl) return;
+    priceReading = false;
     priceNoteEl.textContent = msg || ""; priceNoteEl.hidden = !msg;
   }
 
@@ -815,8 +852,14 @@ function MerchTab(cfg){
   // Đọc giá đã lưu trong Sheet (mỗi lần mở / tải lại tab)
   function priceLoad(){
     if (!cfg.price) return;
+    if (!priceRun && priceNoteEl){
+      priceNoteEl.innerHTML = SPIN + "Đang đọc giá đã lưu…"; priceNoteEl.hidden = false; priceReading = true;
+    }
     jsonp({type: "price", op: "get"}, function(data){
-      if (!data || !data.prices) return;
+      var bad = !data || !data.prices;
+      if (priceReading) priceNote(bad ? "Không đọc được giá đã lưu, đang hiện giá nhớ trên trình duyệt này." +
+        (data && data.error ? " (" + data.error + ")" : "") : "");
+      if (bad) return;
       PRICE = {};
       priceMerge(data.prices);
       if (!priceRun) render();
@@ -831,7 +874,7 @@ function MerchTab(cfg){
 
     var run = priceRun = {total: asins.length, ok: 0, done: 0, failed: [], q: asins.slice(), busy: 0};
     asins.forEach(function(a){ priceWait[a] = 1; });
-    priceBtn.disabled = true;
+    btnBusy(priceBtn, true, "Đang cập nhật giá…");
     render();
     priceNote("Bước 1/2 · Máy chủ đang lấy giá: 0/" + run.total + "…");
 
@@ -934,7 +977,7 @@ function MerchTab(cfg){
     priceRun = null;
     priceWait = {};
     try { localStorage.setItem(PRICE_KEY, JSON.stringify(PRICE)); } catch(e){}
-    priceBtn.disabled = false;
+    btnBusy(priceBtn, false);
     render();
     var miss = run.total - run.ok;
     priceNote("Đã cập nhật giá " + run.ok + "/" + run.total + " áo" +
@@ -966,7 +1009,7 @@ function MerchTab(cfg){
       return (a.r || 9e9) - (b.r || 9e9);
     }).slice(0, 6);
 
-    topReady = top6.length > 0;
+    topReady = top6.length > 0; topBusy = false;
     if (!topReady){ syncTop(); return; }
 
     row.innerHTML = top6.map(function(it){
@@ -989,7 +1032,14 @@ function MerchTab(cfg){
   function syncTop(){
     if (!cfg.top) return;
     var box = document.getElementById("topmerch");
-    if (box) box.hidden = !(topReady && curTab === "cal");
+    if (box) box.hidden = !((topReady || topBusy) && curTab === "cal");
+  }
+  // Chưa có 6 áo: dải vẫn hiện, bên trong là vòng loading hoặc báo lỗi
+  var topBusy = false;
+  function topWait(html){
+    topBusy = true;
+    document.getElementById("topRow").innerHTML = html;
+    syncTop();
   }
 
   function apply(data, cached){
@@ -1027,12 +1077,13 @@ function MerchTab(cfg){
   function showErr(msg){
     // Cho phép gọi lại khi mở tab lần sau. Không có dòng này thì sau một lần
     // lỗi, cờ loaded vẫn bật và thông báo lỗi nằm lì cho tới khi tải lại trang.
-    loaded = false;
+    loaded = false; errMsg = msg;
     grid.innerHTML = '<p class="err">' + esc(msg) + '</p>';
     cnt.textContent = "";
+    if (cfg.top && !topReady) topWait('<p class="err">Không tải được 6 áo rank tốt nhất. Mở tab Áo Merch để xem lỗi.</p>');
   }
 
-  var loaded = false;
+  var loaded = false, dataLoading = false, errMsg = "";
 
   function load(force){
     if (!force && loaded) return;
@@ -1044,7 +1095,11 @@ function MerchTab(cfg){
       if (c){ apply(c.data, true); return; }
     }
 
-    grid.innerHTML = '<p class="msg">Đang tải…</p>';
+    dataLoading = true; errMsg = "";
+    btnBusy(reload, true, "Đang tải…");
+    grid.innerHTML = loadBox("Đang tải danh sách áo…");
+    cnt.textContent = "";
+    if (cfg.top && !topReady) topWait(loadBox("Đang tải 6 áo rank tốt nhất…"));
 
     // JSONP: nạp API như một file script để tránh lỗi CORS
     var name = "__" + cfg.key + "_" + Date.now();
@@ -1059,6 +1114,7 @@ function MerchTab(cfg){
 
     function cleanup(){
       clearTimeout(timer);
+      dataLoading = false; btnBusy(reload, false);
       try { delete window[name]; } catch(e){ window[name] = undefined; }
       if (script.parentNode) script.parentNode.removeChild(script);
     }
@@ -1172,7 +1228,7 @@ function MerchTab(cfg){
   // Đang xem theo list thì lọc lại lưới; nút trái tim cũ bị vẽ lại nên đóng bảng.
   function afterListChange(){
     listsSave();
-    if (pickBtn) pickBtn.className = "save" + (inAnyList(pickAsin) ? " on" : "");
+    if (pickBtn) pickBtn.className = heartCls(pickAsin);
     updateFav();
     if (view !== ""){ closePick(); render(); }
     else if (HIDE.length) hideDirty = true;
@@ -1225,9 +1281,18 @@ function MerchTab(cfg){
   // xử lý đúng thứ tự, rồi lấy trạng thái server trả về làm chuẩn.
   var SYNCED_KEY = cfg.key + "_lists_synced",
       noteEl = el("listnote"),
-      queue = [], busy = false, scopeReady = !cfg.scope;
+      queue = [], busy = false, favWait = {}, scopeReady = !cfg.scope;
 
   function listNote(msg){ noteEl.textContent = msg || ""; noteEl.hidden = !msg; }
+  function listWait(msg){ noteEl.innerHTML = SPIN + msg; noteEl.hidden = false; }
+
+  // Tim đang chờ Sheet lưu: vòng xoay quanh nút. favWait[ASIN] = số thao tác chưa xong
+  function heartCls(a){ return "save" + (inAnyList(a) ? " on" : "") + (favWait[a] ? " wait" : ""); }
+  function favDone(a){
+    if (favWait[a]) favWait[a]--;
+    var h = grid.querySelectorAll('[data-fav="' + a + '"]');
+    for (var i = 0; i < h.length; i++) h[i].className = heartCls(a);
+  }
 
   function jsonp(params, cb){
     if (cfg.scope) params.scope = cfg.scope;
@@ -1254,12 +1319,15 @@ function MerchTab(cfg){
     // Nhớ tiêu đề/link/ảnh để sau này áo rớt khỏi data vẫn hiện được trong list
     if (it && op === "add") INFO[asin] = {t: it.t, u: it.u, i: it.i};
     var o = INFO[asin] || {};
+    favWait[asin] = (favWait[asin] || 0) + 1;
+    if (view !== "" && scopeReady) listWait("Đang lưu thay đổi list…");   // áo rời khỏi lưới ngay nên báo ở dòng ghi chú
     queue.push({type: "lists", op: op, list: list, a: asin,
                 t: o.t || "", u: o.u || "", i: o.i || ""});
     pump();
   }
 
   function syncGet(){
+    listWait("Đang đồng bộ list Favorite…");
     queue.push({type: "lists", op: "get"});
     pump();
   }
@@ -1269,10 +1337,11 @@ function MerchTab(cfg){
     busy = true;
     var params = queue.shift();
     // Server chưa xác nhận đúng tab list thì không gửi thêm/bớt, chỉ giữ trên trình duyệt
-    if (params.op !== "get" && !scopeReady){ busy = false; pump(); return; }
+    if (params.op !== "get" && !scopeReady){ busy = false; favDone(params.a); pump(); return; }
     if (params.op !== "add"){ delete params.t; delete params.u; delete params.i; }
     jsonp(params, function(data){
       busy = false;
+      if (params.op === "get") listNote(""); else favDone(params.a);
       if (params.op === "get" && data && data.lists && scopeOk(data)) scopeReady = true;
       if (params.op === "get") firstSync(data);
       // Còn thao tác đang chờ thì chưa lấy kết quả này, kẻo đè mất thay đổi vừa bấm
@@ -1307,7 +1376,7 @@ function MerchTab(cfg){
     updateFav();
     var hearts = grid.querySelectorAll("[data-fav]");
     for (var i = 0; i < hearts.length; i++)
-      hearts[i].className = "save" + (inAnyList(hearts[i].getAttribute("data-fav")) ? " on" : "");
+      hearts[i].className = heartCls(hearts[i].getAttribute("data-fav"));
     // Bảng chọn đang mở: vẽ lại ô tick, trừ khi user đang gõ dở tên list mới
     if (pick && !pick.querySelector("input[type=text]").value) drawPick();
     if ((view !== "" || HIDE.length) && !pick) render();
@@ -1414,6 +1483,23 @@ function EtsyTab(){
       tabsEl = document.getElementById("etabs"), adminBar = document.getElementById("eadmin"),
       infoEl = document.getElementById("einfo"), setInp = document.getElementById("esetcode"),
       nameInp = document.getElementById("esetname");
+  // Spec 008: loadReq bỏ kết quả cũ khi thoát giữa chừng; rowsErr = lần tải gần nhất lỗi; saving = số phân loại đang ghi
+  var reBtn = document.getElementById("ereload"), loadEl = document.getElementById("eload"),
+      savingEl = document.getElementById("esaving"), loadReq = 0, rowsErr = false, saving = 0;
+  function busyOn(){ btnBusy(reBtn, true, "Đang tải…"); }
+  function busyOff(){ btnBusy(reBtn, false); }
+  function showSaving(){
+    savingEl.hidden = !saving;
+    savingEl.innerHTML = saving ? SPIN + "Đang lưu " + saving + " phân loại…" : "";
+  }
+  function markBtns(r){
+    var k = kind(r);
+    function b(cls, on, v, text){
+      return '<button class="' + cls + (on ? " on" : "") + '" data-id="' + esc(r.id) + '" data-v="' + v + '">' +
+        (r.wn && r.wb === v ? SPIN : "") + text + '</button>';
+    }
+    return b("ebad", k === "bad", "1", "🚫 Vi phạm") + b("eok", k === "ok", "0", "✅ Không vi phạm");
+  }
   try { code = localStorage.getItem(CODE_KEY) || ""; } catch(e){}
   var HOT = {purple: "🟣 Trend mạnh", red: "🔴 Có khả năng trend", yellow: "🟡 Đang bán được"};
 
@@ -1448,7 +1534,7 @@ function EtsyTab(){
   function num(v){ return (v === "" || v == null) ? "—" : esc(v); }
 
   function card(r){
-    var k = kind(r), title = r.t || ("Listing " + r.id), h = HOT[r.h] ? " h-" + r.h : "";
+    var title = r.t || ("Listing " + r.id), h = HOT[r.h] ? " h-" + r.h : "";
     return '<div class="card ecard' + h + '">' +
       '<a class="thumb" href="' + esc(r.u) + '" target="_blank" rel="noopener">' +
         '<img loading="lazy" src="' + esc(r.i) + '" alt=""></a>' +
@@ -1458,15 +1544,14 @@ function EtsyTab(){
         (r.b ? '<div class="m-row">' + esc(r.b) + '</div>' : '') +
         (HOT[r.h] ? '<div class="m-row">' + HOT[r.h] + ' <span class="age">(dự kiến)</span></div>' : '') +
         '<div class="ebtns">' +
-          '<button class="ebad' + (k === "bad" ? " on" : "") + '" data-id="' + esc(r.id) + '" data-v="1">🚫 Vi phạm</button>' +
-          '<button class="eok' + (k === "ok" ? " on" : "") + '" data-id="' + esc(r.id) + '" data-v="0">✅ Không vi phạm</button>' +
+          markBtns(r) +
         '</div>' +
       '</div></div>';
   }
 
   // Một dòng của chế độ Listing — cột theo đúng thứ tự Viewer (FR-008)
   function row(r, idx){
-    var k = kind(r), title = r.t || ("Listing " + r.id), h = HOT[r.h] ? " h-" + r.h : "";
+    var title = r.t || ("Listing " + r.id), h = HOT[r.h] ? " h-" + r.h : "";
     return '<tr class="' + h.trim() + '">' +
       '<td class="e-stt' + h + '"' + (HOT[r.h] ? ' title="' + esc(r.hn || HOT[r.h]) + ' (dự kiến)"' : '') + '>' + (idx + 1) + '</td>' +
       '<td class="e-img"><a href="' + esc(r.u) + '" target="_blank" rel="noopener"><img loading="lazy" src="' + esc(r.i) + '" alt=""></a></td>' +
@@ -1480,8 +1565,7 @@ function EtsyTab(){
       '<td class="num">' + (r.lu ? esc(r.lu) : "—") + '</td>' +
       '<td class="e-badge">' + (r.b ? esc(r.b) : '') + '</td>' +
       '<td><div class="ebtns">' +
-        '<button class="ebad' + (k === "bad" ? " on" : "") + '" data-id="' + esc(r.id) + '" data-v="1">🚫 Vi phạm</button>' +
-        '<button class="eok' + (k === "ok" ? " on" : "") + '" data-id="' + esc(r.id) + '" data-v="0">✅ Không vi phạm</button>' +
+        markBtns(r) +
       '</div></td></tr>';
   }
   var THEAD = '<thead><tr><th>STT</th><th>Ảnh</th><th>Listing</th><th class="num">🔥 Daily View</th>' +
@@ -1497,18 +1581,27 @@ function EtsyTab(){
     var bs = flt.querySelectorAll("button"), label = {"": "Tất cả", none: "Chưa phân loại", bad: "Vi phạm", ok: "Không vi phạm", up: "Danh sách Up"};
     for (var j = 0; j < bs.length; j++){
       var f = bs[j].getAttribute("data-f");
-      bs[j].textContent = label[f] + (f === "up" ? "" : " (" + cnt[f] + ")");
+      bs[j].textContent = label[f] + (f === "up" || (loading && !ROWS.length) ? "" : " (" + cnt[f] + ")");
       bs[j].className = (f === filter) ? "on" : "";
     }
     var vb = viewSeg.querySelectorAll("button");
     for (var v = 0; v < vb.length; v++) vb[v].className = (vb[v].getAttribute("data-view") === view) ? "on" : "";
     var isUp = filter === "up";
     viewSeg.hidden = isUp; upBox.hidden = !isUp; hidButton();
-    if (isUp){ grid.hidden = list.hidden = true; grid.innerHTML = list.innerHTML = ""; return; }
+    if (isUp){ grid.hidden = list.hidden = true; grid.innerHTML = list.innerHTML = "";
+      if (loading) upBox.innerHTML = loadBox("Đang tải danh sách Up…");
+      return; }
+    if (loading){
+      grid.hidden = false; list.hidden = true; list.innerHTML = "";
+      grid.innerHTML = loadBox("Đang tải danh sách sản phẩm…");
+      return;
+    }
     var isList = view === "list" && ROWS.length > 0;
     grid.hidden = isList; list.hidden = !isList;
     if (!ROWS.length){
-      grid.innerHTML = role === "admin" && !cur
+      grid.innerHTML = rowsErr
+        ? '<p class="msg">Không tải được danh sách. Bấm ⟳ Tải lại để thử lại.</p>'
+        : role === "admin" && !cur
         ? '<p class="msg">Chưa có seller nào đẩy dữ liệu lên.</p>'
         : '<p class="msg">Chưa có danh sách — hãy bấm ☁ Đẩy lên web ở Viewer của extension.</p>';
       list.innerHTML = "";
@@ -1554,10 +1647,12 @@ function EtsyTab(){
     if (!force && upFor === cur) { renderUp(); upHead(); return; }
     var req = ++upReq, who = cur;   // đổi seller / thoát giữa chừng → bỏ kết quả cũ
     upFor = null; UP = null; hidButton();
-    upBox.innerHTML = '<p class="msg">Đang tải danh sách Up…</p>';
-    if (filter === "up") head.textContent = "Đang tải…";
+    upBox.innerHTML = loadBox("Đang tải danh sách Up…");
+    if (filter === "up") head.textContent = "";
+    busyOn();
     jsonp({op: "uplist"}, function(d){
       if (req !== upReq) return;
+      if (!loading) busyOff();
       if (d.badCode){ logout("Mã đã bị đổi hoặc xoá — hãy nhập lại mã."); return; }
       if (d.error){
         upBox.innerHTML = '<p class="msg">Không tải được danh sách Up: ' + esc(d.error) + '</p>';
@@ -1592,8 +1687,11 @@ function EtsyTab(){
     var r = find(id);
     if (!r) return;
     var old = r.v;
-    r.v = v; render();   // đổi ngay, không chờ server
+    r.v = v;   // đổi ngay, không chờ server; vòng xoay ở nút vừa bấm tới khi Sheet lưu xong
+    r.wn = (r.wn || 0) + 1; r.wb = (v === null ? old : v) ? "1" : "0";
+    saving++; showSaving(); render();
     jsonp({op: "mark", id: id, v: v === true ? "1" : v === false ? "0" : ""}, function(d){
+      r.wn--; saving--; showSaving();
       if (d && d.ok && d.row){ r.v = d.row.v; r.at = d.row.at; setNote(""); }
       else if (d && d.badCode){ r.v = old; logout("Mã đã bị đổi hoặc xoá — hãy nhập lại mã."); return; }
       else { r.v = old; setNote("Chưa lưu được, thử lại. (" + ((d && d.error) || "lỗi không rõ") + ")"); }
@@ -1612,6 +1710,8 @@ function EtsyTab(){
   function logout(msg){
     code = ""; role = ""; sellers = []; cur = ""; ROWS = []; loaded = false;
     UP = null; upFor = null; upReq++; showHid = false; filter = ""; upBox.innerHTML = "";
+    loadReq++; loading = false; rowsErr = false; busyOff();
+    loadEl.hidden = true; loadEl.innerHTML = "";
     try { localStorage.removeItem(CODE_KEY); } catch(e){}
     body.hidden = true; loginForm.hidden = false;
     codeInp.value = ""; head.textContent = "";
@@ -1642,21 +1742,35 @@ function EtsyTab(){
 
   var headText = "";
   function showRows(d){
-    ROWS = d.rows || [];
+    ROWS = d.rows || []; rowsErr = false;
     headText = d.pushedAt ? "Cập nhật lúc " + when(d.pushedAt) + " · " + ROWS.length + " sản phẩm" : "";
     head.textContent = headText;
     render();
     if (filter === "up") loadUp(true);   // Tải lại / đổi seller khi đang xem danh sách Up
   }
 
+  // Lỗi khi tab đã mở: tắt vòng loading, giữ lại danh sách đang có (nếu có) và báo lỗi
+  function loadFail(err){
+    rowsErr = true; head.textContent = headText;
+    render();
+    if (filter === "up"){
+      if (UP){ renderUp(); upHead(); }
+      else { head.textContent = ""; upBox.innerHTML = '<p class="msg">Không tải được danh sách Up. Bấm ⟳ Tải lại để thử lại.</p>'; }
+    }
+    setNote("Không tải được danh sách: " + err);
+  }
+
   // Admin: tải dữ liệu seller của tab đang chọn
   function loadRows(){
-    loading = true;
-    head.textContent = "Đang tải…";
+    var req = ++loadReq;
+    loading = true; busyOn();
+    head.textContent = "";
+    render();
     jsonp({op: "get", etsyId: cur}, function(d){
-      loading = false;
+      if (req !== loadReq) return;
+      loading = false; busyOff();
       if (d.badCode){ logout("Mã đã bị đổi hoặc xoá — hãy nhập lại mã."); return; }
-      if (d.error){ head.textContent = ""; setNote("Không tải được danh sách: " + d.error); return; }
+      if (d.error){ loadFail(d.error); return; }
       setNote("");
       showRows(d);
     });
@@ -1665,16 +1779,22 @@ function EtsyTab(){
   function load(force){
     if (loading || (loaded && !force)) return;
     if (!code){ logout(""); return; }
-    loading = true;
+    var req = ++loadReq;
+    loading = true; setNote("");
     loginForm.hidden = true;
-    head.textContent = "Đang tải…";
+    head.textContent = "";
+    if (loaded){ busyOn(); render(); }
+    else { loadEl.innerHTML = loadBox("Đang kiểm tra mã và tải danh sách…"); loadEl.hidden = false; }
     // Server cho biết mã là admin (trả danh sách seller) hay seller (trả dữ liệu của mình)
     jsonp({op: "get"}, function(d){
-      loading = false;
+      if (req !== loadReq) return;
+      loading = false; busyOff();
+      loadEl.hidden = true; loadEl.innerHTML = "";
       if (d.badCode){ logout(loaded ? "Mã đã bị đổi hoặc xoá — hãy nhập lại mã." : "Mã không đúng."); return; }
       if (d.error){
-        if (!loaded){ body.hidden = true; loginForm.hidden = false; }   // lỗi mạng/server: vẫn nhập lại mã được
-        head.textContent = ""; setNote("Không tải được danh sách: " + d.error); return;
+        if (loaded){ loadFail(d.error); return; }
+        body.hidden = true; loginForm.hidden = false;   // lỗi mạng/server: vẫn nhập lại mã được
+        setNote("Không tải được danh sách: " + d.error); return;
       }
       loaded = true; body.hidden = false; setNote("");
       role = d.role;
@@ -1705,15 +1825,15 @@ function EtsyTab(){
   tabsEl.addEventListener("click", function(e){
     var b = e.target.closest ? e.target.closest("button") : null;
     if (!b || loading) return;
-    cur = b.getAttribute("data-id");
-    UP = null; upFor = null; upReq++; showHid = false; hidButton(); upBox.innerHTML = '<p class="msg">Đang tải danh sách Up…</p>';   // không để lại bảng của seller trước
+    cur = b.getAttribute("data-id"); ROWS = []; headText = "";   // không để lại sản phẩm của seller trước
+    UP = null; upFor = null; upReq++; showHid = false; hidButton(); upBox.innerHTML = "";
     renderTabs(); loadRows();
   });
   document.getElementById("esavecode").addEventListener("click", function(){
     var btn = this, nc = setInp.value.trim(), id = cur;
-    btn.disabled = true;
+    btnBusy(btn, true, "Đang lưu…");
     jsonp({op: "setcode", etsyId: id, newcode: nc}, function(d){
-      btn.disabled = false;
+      btnBusy(btn, false);
       if (d.badCode){ logout("Mã admin không còn đúng — hãy nhập lại."); return; }
       if (d.error){ setNote("Chưa lưu mã: " + d.error); return; }
       var s = sellerOf(id);
@@ -1728,9 +1848,9 @@ function EtsyTab(){
   // FR-011: admin đặt/xoá tên hiển thị — tên đứng cạnh Etsy ID, không thay ID
   document.getElementById("esavename").addEventListener("click", function(){
     var btn = this, nm = nameInp.value.trim(), id = cur;
-    btn.disabled = true;
+    btnBusy(btn, true, "Đang lưu…");
     jsonp({op: "setname", etsyId: id, name: nm}, function(d){
-      btn.disabled = false;
+      btnBusy(btn, false);
       if (d.badCode){ logout("Mã admin không còn đúng — hãy nhập lại."); return; }
       if (d.error){ setNote("Chưa lưu tên: " + d.error); return; }
       var s = sellerOf(id);
