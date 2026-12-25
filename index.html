@@ -173,6 +173,15 @@ footer{margin-top:28px;font-size:12.5px;color:var(--ink-3)}
 .etbl .e-cat{font-size:11px;color:var(--ink-3);margin-top:3px}
 .etbl .ebtns{margin-top:0;flex-direction:column;gap:4px;min-width:128px}
 .etbl .ebtns button{padding:7px 6px}
+/* Danh sách Up — Google Sheet của seller, cột A..V (spec 007 FR-012) */
+.eupwrap{max-height:80vh;overflow:auto}
+.eupwrap .msg{padding:0 12px}
+.etbl.eup{width:max-content;min-width:100%}
+.etbl.eup th{white-space:normal;min-width:80px;max-width:260px;vertical-align:top;z-index:1}
+.etbl.eup td{vertical-align:top;border-right:1px solid var(--line)}
+.eup .u-t{white-space:pre-wrap;overflow-wrap:anywhere;max-width:260px;max-height:150px;overflow:auto}
+.eup .u-l{min-width:180px}
+.eup img{width:110px;height:110px;object-fit:contain;display:block;background:#fff;border-radius:6px}
 .etbl .e-badge{min-width:90px;font-size:12px}
 .etblwrap .msg{padding:16px}
 @media (max-width:1300px){ .grid{grid-template-columns:repeat(4,minmax(0,1fr))} }
@@ -316,6 +325,7 @@ footer{margin-top:28px;font-size:12.5px;color:var(--ink-3)}
     <button data-f="none">Chưa phân loại</button>
     <button data-f="bad">Vi phạm</button>
     <button data-f="ok">Không vi phạm</button>
+    <button data-f="up">Danh sách Up</button>
   </span>
   <button id="ereload">⟳ Tải lại</button>
   <span class="seg" id="eview">
@@ -326,6 +336,7 @@ footer{margin-top:28px;font-size:12.5px;color:var(--ink-3)}
 <p class="count" id="ehead"></p>
 <div class="grid" id="egrid"></div>
 <div class="etblwrap" id="elist" hidden></div>
+<div class="etblwrap eupwrap" id="eup" hidden></div>
 </div>
 
 </section>
@@ -1387,6 +1398,7 @@ function EtsyTab(){
   var grid = document.getElementById("egrid"), head = document.getElementById("ehead"),
       note = document.getElementById("enote"), flt = document.getElementById("eflt"),
       list = document.getElementById("elist"), viewSeg = document.getElementById("eview"),
+      upBox = document.getElementById("eup"), UP = null, upFor = null, upReq = 0,   // FR-012: danh sách Up, chỉ tải khi bấm nút
       ROWS = [], loaded = false, loading = false, filter = "", view = "thumb";   // view: thumb | list (FR-008), không nhớ
   // FR-009: mã xem lưu trong trình duyệt; admin chọn seller qua tab con (cur = Etsy ID đang xem)
   var CODE_KEY = "podEtsyCode", code = "", role = "", sellers = [], cur = "",
@@ -1419,7 +1431,7 @@ function EtsyTab(){
     params.type = "etsy";
     params.code = code;
     // Admin: mark gửi kèm seller của tab đang chọn
-    if (role === "admin" && cur && params.op === "mark") params.etsyId = cur;
+    if (role === "admin" && cur && (params.op === "mark" || params.op === "uplist")) params.etsyId = cur;
     for (var k in params) qs.push(k + "=" + encodeURIComponent(params[k]));
     script.src = API_URL + (API_URL.indexOf("?") > -1 ? "&" : "?") + qs.join("&") +
       "&callback=" + name + "&_=" + Date.now();
@@ -1475,14 +1487,17 @@ function EtsyTab(){
       var k = kind(ROWS[i]); cnt[k]++;
       if (!filter || filter === k) show.push(ROWS[i]);
     }
-    var bs = flt.querySelectorAll("button"), label = {"": "Tất cả", none: "Chưa phân loại", bad: "Vi phạm", ok: "Không vi phạm"};
+    var bs = flt.querySelectorAll("button"), label = {"": "Tất cả", none: "Chưa phân loại", bad: "Vi phạm", ok: "Không vi phạm", up: "Danh sách Up"};
     for (var j = 0; j < bs.length; j++){
       var f = bs[j].getAttribute("data-f");
-      bs[j].textContent = label[f] + " (" + cnt[f] + ")";
+      bs[j].textContent = label[f] + (f === "up" ? "" : " (" + cnt[f] + ")");
       bs[j].className = (f === filter) ? "on" : "";
     }
     var vb = viewSeg.querySelectorAll("button");
     for (var v = 0; v < vb.length; v++) vb[v].className = (vb[v].getAttribute("data-view") === view) ? "on" : "";
+    var isUp = filter === "up";
+    viewSeg.hidden = isUp; upBox.hidden = !isUp;
+    if (isUp){ grid.hidden = list.hidden = true; grid.innerHTML = list.innerHTML = ""; return; }
     var isList = view === "list" && ROWS.length > 0;
     grid.hidden = isList; list.hidden = !isList;
     if (!ROWS.length){
@@ -1501,6 +1516,51 @@ function EtsyTab(){
       list.innerHTML = "";
       grid.innerHTML = show.length ? show.map(card).join("") : '<p class="msg">Không có sản phẩm nào ở mục này.</p>';
     }
+  }
+
+  // FR-012: 1 ô của Sheet — ảnh / checkbox / link / chữ, giữ màu nền
+  function upCell(o, tag){
+    var h = "", t = o.t || "", lines = /^https?:\/\/\S+$/i.test(t.trim());
+    var img = o.i || (lines && (/\.(jpe?g|png|webp|gif|avif)(\?|$)/i.test(t) || /^https:\/\/lh3\.googleusercontent\.com\//i.test(t)) ? t.trim() : "");
+    if (tag === "th") h = esc(t);
+    else if (/^https?:\/\//i.test(img)) h = '<a href="' + esc(img) + '" target="_blank" rel="noopener"><img loading="lazy" referrerpolicy="no-referrer" src="' +
+      esc(img.replace(/\/il_2280xN\./, "/il_340x270.")) + '" alt="Mở ảnh"></a>';   // ảnh Etsy: tải bản nhỏ, bấm mở bản gốc
+    else if (o.k === true || o.k === false) h = o.k ? "☑" : "☐";
+    else if (lines) h = '<div class="u-t"><a href="' + esc(t.trim()) + '" target="_blank" rel="noopener">' + esc(t) + '</a></div>';
+    else if (t) h = '<div class="u-t' + (t.length > 40 ? ' u-l' : '') + '">' + esc(t) + '</div>';
+    var bg = /^#[0-9a-f]{6}$/i.test(o.g || "") ? ' style="background:' + o.g + '"' : "";
+    return "<" + tag + bg + ">" + h + "</" + tag + ">";
+  }
+  function renderUp(){
+    if (!UP || !UP.length){
+      upBox.innerHTML = '<p class="msg">' + (UP ? "Sheet danh sách Up đang trống." : "Chưa có danh sách Up cho seller này.") + '</p>';
+      return;
+    }
+    upBox.innerHTML = '<table class="etbl eup"><thead><tr>' + UP[0].map(function(o){ return upCell(o, "th"); }).join("") +
+      '</tr></thead><tbody>' + UP.slice(1).map(function(r){
+        return "<tr>" + r.map(function(o){ return upCell(o, "td"); }).join("") + "</tr>"; }).join("") + '</tbody></table>';
+  }
+  function loadUp(force){
+    if (role === "admin" && !cur){ UP = null; renderUp(); return; }
+    if (!force && upFor === cur) { renderUp(); upHead(); return; }
+    var req = ++upReq, who = cur;   // đổi seller / thoát giữa chừng → bỏ kết quả cũ
+    upFor = null; UP = null;
+    upBox.innerHTML = '<p class="msg">Đang tải danh sách Up…</p>';
+    if (filter === "up") head.textContent = "Đang tải…";
+    jsonp({op: "uplist"}, function(d){
+      if (req !== upReq) return;
+      if (d.badCode){ logout("Mã đã bị đổi hoặc xoá — hãy nhập lại mã."); return; }
+      if (d.error){
+        upBox.innerHTML = '<p class="msg">Không tải được danh sách Up: ' + esc(d.error) + '</p>';
+        if (filter === "up") head.textContent = "";
+        return;
+      }
+      UP = d.none ? null : (d.rows || []); upFor = who;
+      renderUp(); upHead();
+    });
+  }
+  function upHead(){
+    if (filter === "up") head.textContent = UP && UP.length ? "Danh sách Up · " + (UP.length - 1) + " dòng" : "";
   }
 
   function find(id){
@@ -1531,6 +1591,7 @@ function EtsyTab(){
   // Chưa có mã / mã bị server từ chối → về ô nhập mã (FR-009)
   function logout(msg){
     code = ""; role = ""; sellers = []; cur = ""; ROWS = []; loaded = false;
+    UP = null; upFor = null; upReq++; filter = ""; upBox.innerHTML = "";
     try { localStorage.removeItem(CODE_KEY); } catch(e){}
     body.hidden = true; loginForm.hidden = false;
     codeInp.value = ""; head.textContent = "";
@@ -1559,10 +1620,13 @@ function EtsyTab(){
     }
   }
 
+  var headText = "";
   function showRows(d){
     ROWS = d.rows || [];
-    head.textContent = d.pushedAt ? "Cập nhật lúc " + when(d.pushedAt) + " · " + ROWS.length + " sản phẩm" : "";
+    headText = d.pushedAt ? "Cập nhật lúc " + when(d.pushedAt) + " · " + ROWS.length + " sản phẩm" : "";
+    head.textContent = headText;
     render();
+    if (filter === "up") loadUp(true);   // Tải lại / đổi seller khi đang xem danh sách Up
   }
 
   // Admin: tải dữ liệu seller của tab đang chọn
@@ -1622,6 +1686,7 @@ function EtsyTab(){
     var b = e.target.closest ? e.target.closest("button") : null;
     if (!b || loading) return;
     cur = b.getAttribute("data-id");
+    UP = null; upFor = null; upReq++; upBox.innerHTML = '<p class="msg">Đang tải danh sách Up…</p>';   // không để lại bảng của seller trước
     renderTabs(); loadRows();
   });
   document.getElementById("esavecode").addEventListener("click", function(){
@@ -1675,8 +1740,11 @@ function EtsyTab(){
   flt.addEventListener("click", function(e){
     var b = e.target.closest ? e.target.closest("button") : null;
     if (!b) return;
+    var was = filter;
     filter = b.getAttribute("data-f") || "";
     render();
+    if (filter === "up") loadUp(false);
+    else if (was === "up" && !loading) head.textContent = headText;
   });
   document.getElementById("ereload").addEventListener("click", function(){ load(true); });
 
